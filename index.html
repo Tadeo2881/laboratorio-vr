@@ -2005,16 +2005,22 @@ function practica(p){
   V3.ctl.update(); if($("#bvr")) $("#bvr").textContent="🥽 Entrar en VR";
   last=performance.now(); if(anim) cancelAnimationFrame(anim); anim=requestAnimationFrame(loop);
  }
- let vrPt=0;
- function vrLoop(t, frame){
-  let dt=Math.max(0,Math.min(0.05,(t-VR.t)/1000)); VR.t=t; if(slow) dt*=0.25; if(run && !EN_XR) p.step(S,dt,V);
-  fondoSim(ctx,Wc,Hc); p.draw(ctx,S,V,Wc,Hc);
-  try{ p.vista3d.actualizar(V3.obj, S, V, window.THREE); }catch(e){ console.error(e); }
-  vrEntrada(dt, frame);
-  if(++VR.cuadros===12) vrPanelAqui(); // al entrar, el panel se pone frente a ti
-  if(t-vrPt>150){ vrPt=t; vrPintar(); }
-  if(t-gt>200){ gt=t; guiaCheck(); }
-  V3.ren.render(V3.esc, V3.cam);
+ let vrPt=0, vrGt=0;
+ function vrLoop(_t, frame){
+  // el reloj se toma de performance.now(): no depende de la hora que entregue el visor
+  const t=performance.now();
+  let dt=Math.max(0,Math.min(0.05,(t-VR.t)/1000)); VR.t=t; if(slow) dt*=0.25;
+  VR.cuadrosVR=(VR.cuadrosVR||0)+1;
+  try{
+   if(run) p.step(S,dt,V);
+   fondoSim(ctx,Wc,Hc); p.draw(ctx,S,V,Wc,Hc);
+   p.vista3d.actualizar(V3.obj, S, V, window.THREE);
+  }catch(e){ VR.err="simulación: "+(e&&e.message||e); console.error(e); }
+  try{ vrEntrada(dt, frame); }catch(e){ VR.err="entrada: "+(e&&e.message||e); console.error(e); }
+  try{ if(++VR.cuadros===12) vrPanelAqui(); }catch(e){}
+  try{ if(t-vrPt>150){ vrPt=t; vrPintar(); } }catch(e){ VR.err="panel: "+(e&&e.message||e); console.error(e); }
+  try{ if(t-vrGt>200){ vrGt=t; guiaCheck(); } }catch(e){}
+  V3.ren.render(V3.esc, V3.cam);   // siempre se dibuja, aunque algo de arriba haya fallado
  }
  function vrRayo(c){
   VR.m4.identity().extractRotation(c.matrixWorld);
@@ -2090,6 +2096,8 @@ function practica(p){
   const envolver=(t,x,y,maxW,lh)=>{ let linea=""; for(const pal of t.split(" ")){ const prueba=linea?linea+" "+pal:pal; if(g.measureText(prueba).width>maxW&&linea){ g.fillText(linea,x,y); y+=lh; linea=pal; } else linea=prueba; } if(linea){ g.fillText(linea,x,y); y+=lh; } return y; };
   g.clearRect(0,0,W,H); caja(2,2,W-4,H-4,28); g.fillStyle="rgba(10,20,40,.95)"; g.fill(); g.strokeStyle="#5fd4c4"; g.lineWidth=3; g.stroke();
   g.fillStyle="#5fd4c4"; g.font="bold 20px sans-serif"; g.fillText("PRÁCTICA "+p.id+" · "+nombreEscala(VR.f).toUpperCase(),26,40);
+  g.fillStyle=VR.err?"#ff7b7b":"#5b6b86"; g.font="15px sans-serif"; g.textAlign="right";
+  g.fillText(VR.err?("⚠ "+VR.err).slice(0,60):("cuadros "+(VR.cuadrosVR||0)+(run?" · en marcha":" · en pausa")),W-26,40); g.textAlign="left";
   g.fillStyle="#e8eef8"; g.font="bold 25px sans-serif"; envolver(p.t,26,72,W-52,30);
   let y=108; const bw=(W-52-5*10)/6;
   [[run?"⏸ Pausa":"▶ Seguir",()=>$("#bplay").click(),run?null:"#f2c94c"],["🐢 Lenta",()=>$("#bslow").click(),slow?"#f2c94c":null],
@@ -2136,7 +2144,7 @@ function practica(p){
   VR.tex.needsUpdate=true;
  }
 
- function loop(t){ let dt=Math.max(0,Math.min(0.05,(t-last)/1000)); last=t; if(slow) dt*=0.25; if(run) p.step(S,dt,V);
+ function loop(t){ let dt=Math.max(0,Math.min(0.05,(t-last)/1000)); last=t; if(slow) dt*=0.25; if(run && !EN_XR) p.step(S,dt,V);
   fondoSim(ctx,Wc,Hc); p.draw(ctx,S,V,Wc,Hc);   /* el dibujo 2D también calcula valores que usan los medidores */
   if(V3 && V3.on && !EN_XR){ try{ p.vista3d.actualizar(V3.obj, S, V, window.THREE); }catch(e){ console.error(e); } V3.ctl.update(); V3.ren.render(V3.esc, V3.cam); }
   if(t-mt>120){ if(!run||needEj){ needEj=false; const ej=E.ejemplo(V,S).map(x=>`<li>${x}</li>`).join(""); if(ej!==lastEj){ lastEj=ej; $("#ejem").innerHTML=ej; } }
