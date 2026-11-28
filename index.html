@@ -1942,7 +1942,7 @@ function practica(p){
     Funciona en el navegador del Meta Quest (Quest 3 y Quest 2): no se instala nada.
     Toca «Entrar en VR»: la escena 3D queda a tu alrededor (a escala real cuando se puede)
     y un panel flotante trae los controles, los medidores y el modo guiado. */
- const VR = {listo:false, f:1, zonas:[], drag:[null,null]};
+ const VR = {listo:false, f:1, zonas:[], drag:[null,null,null,null], hold:[null,null,null,null], toque:[false,false], cuadros:0};
  const ESC_REAL = {"1.1":1,"1.2":1,"2.1":8,"2.2":5,"3.1":1,"3.2":4,"4.1":45,"4.2":50,"5.1":30,"5.2":88,"6.1":44,"6.2":1};
  const escalas = ()=>{ const r=ESC_REAL[p.id]||1; return r>1 ? (r>15?[r,10,1]:[r,1]) : [1]; };
  const nombreEscala = f=> f===1 ? "Maqueta" : f===(ESC_REAL[p.id]||1) ? "Escala real (×"+f+")" : "Grande (×"+f+")";
@@ -1971,10 +1971,15 @@ function practica(p){
    c.addEventListener("selectstart",()=>vrSel(c,true)); c.addEventListener("selectend",()=>vrSel(c,false));
    VR.dolly.add(c); return c; });
   VR.cursor=new T.Mesh(new T.SphereGeometry(0.008,12,8), new T.MeshBasicMaterial({color:0xf2c94c})); VR.cursor.visible=false; VR.dolly.add(VR.cursor);
-  VR.cv=document.createElement("canvas"); VR.cv.width=1024; VR.cv.height=900; VR.g=VR.cv.getContext("2d");
+  VR.cv=document.createElement("canvas"); VR.cv.width=1024; VR.cv.height=980; VR.g=VR.cv.getContext("2d");
   VR.tex=new T.CanvasTexture(VR.cv); VR.tex.minFilter=T.LinearFilter;
-  VR.panel=new T.Mesh(new T.PlaneGeometry(1.0,0.88), new T.MeshBasicMaterial({map:VR.tex, transparent:true}));
-  VR.panel.position.set(-0.55,1.2,-0.75); VR.panel.rotation.y=0.55; VR.dolly.add(VR.panel);
+  VR.panel=new T.Mesh(new T.PlaneGeometry(1.0,0.957), new T.MeshBasicMaterial({map:VR.tex, transparent:true, side:T.DoubleSide}));
+  VR.panel.scale.setScalar(0.62); VR.panel.position.set(-0.3,1.0,-0.42); VR.panel.rotation.set(-0.5,0.5,0,"YXZ"); VR.dolly.add(VR.panel);
+  // manos: esferitas en cada articulación (se ven cuando el visor detecta tus manos)
+  VR.mano=new T.InstancedMesh(new T.SphereGeometry(1,10,8), new T.MeshBasicMaterial({color:0xe8d5c4}), 60);
+  VR.mano.count=0; VR.mano.frustumCulled=false; VR.dolly.add(VR.mano);
+  VR.punta=[0,1].map(()=>{ const m=new T.Mesh(new T.SphereGeometry(0.009,14,10), new T.MeshBasicMaterial({color:0x5fd4c4})); m.visible=false; VR.dolly.add(m); return m; });
+  VR.v=new T.Vector3(); VR.v2=new T.Vector3(); VR.m4b=new T.Matrix4();
  }
  function vrColocar(){
   const T=window.THREE, f=VR.f, o=V3.obj||{}, m=o.mirar||new T.Vector3(0,1,0), c=o.camara||new T.Vector3(0,2,5);
@@ -2005,7 +2010,8 @@ function practica(p){
   let dt=Math.max(0,Math.min(0.05,(t-VR.t)/1000)); VR.t=t; if(slow) dt*=0.25; if(run && !EN_XR) p.step(S,dt,V);
   fondoSim(ctx,Wc,Hc); p.draw(ctx,S,V,Wc,Hc);
   try{ p.vista3d.actualizar(V3.obj, S, V, window.THREE); }catch(e){ console.error(e); }
-  vrEntrada(dt);
+  vrEntrada(dt, frame);
+  if(++VR.cuadros===12) vrPanelAqui(); // al entrar, el panel se pone frente a ti
   if(t-vrPt>150){ vrPt=t; vrPintar(); }
   if(t-gt>200){ gt=t; guiaCheck(); }
   V3.ren.render(V3.esc, V3.cam);
@@ -2015,22 +2021,60 @@ function practica(p){
   VR.ray.ray.origin.setFromMatrixPosition(c.matrixWorld); VR.ray.ray.direction.set(0,0,-1).applyMatrix4(VR.m4);
   return VR.ray.intersectObject(VR.panel,false)[0]; }
  function vrPx(h){ return {x:h.uv.x*VR.cv.width, y:(1-h.uv.y)*VR.cv.height}; }
- function vrEntrada(dt){
+ function vrCabeza(){ const T=window.THREE, cam=V3.ren.xr.getCamera(V3.cam), p=new T.Vector3(), d=new T.Vector3();
+  cam.getWorldPosition(p); cam.getWorldDirection(d); d.y=0; if(d.lengthSq()<1e-6) d.set(0,0,-1); d.normalize(); return {p,d}; }
+ function vrMover(adelante,lado,dt){ const T=window.THREE, {d}=vrCabeza(), l=new T.Vector3(-d.z,0,d.x), vel=1.6*Math.max(1,Math.pow(VR.f,0.75))*dt;
+  VR.dolly.position.addScaledVector(d,adelante*vel).addScaledVector(l,lado*vel); }
+ function vrGirar(grados){ const T=window.THREE, {p}=vrCabeza(), a=grados*Math.PI/180;
+  const off=VR.dolly.position.clone().sub(p); off.applyAxisAngle(new T.Vector3(0,1,0),a); VR.dolly.position.copy(p).add(off); VR.dolly.rotation.y+=a; }
+ function vrPanelAqui(){ const {p,d}=vrCabeza(); const w=p.clone().addScaledVector(d,0.42); w.y=p.y-0.42;
+  const loc=VR.dolly.worldToLocal(w), cab=VR.dolly.worldToLocal(p.clone());
+  VR.panel.position.copy(loc); VR.panel.rotation.set(-0.5, Math.atan2(cab.x-loc.x, cab.z-loc.z), 0, "YXZ"); }
+ function vrUV(u,v){ return {x:u*VR.cv.width, y:(1-v)*VR.cv.height}; }
+ function vrEntrada(dt, frame){
   let algun=null;
   VR.ctrls.forEach(c=>{ const h=vrRayo(c); c.userData.linea.scale.z=h?h.distance:4; if(h) algun=h;
    const d=VR.drag[c.userData.i]; if(d && h) vrArrastre(d, vrPx(h).x); });
   VR.cursor.visible=!!algun; if(algun) VR.cursor.position.copy(VR.dolly.worldToLocal(algun.point.clone()));
+  // manos: dibujarlas y tocar el panel con la punta del dedo índice
+  let nj=0; const ref=V3.ren.xr.getReferenceSpace ? V3.ren.xr.getReferenceSpace() : null; let manoIdx=0;
+  if(frame && ref && XR_SES){
+   for(const src of XR_SES.inputSources){ if(!src.hand || manoIdx>1) continue; const i=manoIdx++;
+    let punta=null;
+    try{ for(const [nombre,esp] of src.hand.entries()){ const pose=frame.getJointPose(esp,ref); if(!pose) continue; const q=pose.transform.position;
+      if(nj<60){ VR.m4b.makeScale(pose.radius||0.008,pose.radius||0.008,pose.radius||0.008); VR.m4b.setPosition(q.x,q.y,q.z); VR.mano.setMatrixAt(nj++,VR.m4b); }
+      if(nombre==="index-finger-tip") punta=[q.x,q.y,q.z]; } }catch(e){}
+    const pm=VR.punta[i]; pm.visible=!!punta; if(!punta){ vrSoltarToque(i); continue; }
+    pm.position.set(punta[0],punta[1],punta[2]);
+    // distancia al panel (en metros) y punto donde lo tocarías
+    const w=VR.dolly.localToWorld(VR.v.set(punta[0],punta[1],punta[2])), loc=VR.panel.worldToLocal(VR.v2.copy(w));
+    const dz=loc.z*VR.panel.scale.z, dentro=Math.abs(loc.x)<=0.5 && Math.abs(loc.y)<=0.4785;
+    const q=vrUV(loc.x+0.5, loc.y/0.957+0.5);
+    pm.material.color.setHex(dentro&&dz<0.06 ? 0xf2c94c : 0x5fd4c4);
+    if(!VR.toque[i] && dentro && dz<0.012 && dz>-0.06){ VR.toque[i]=true; vrPulsar(2+i,q); }
+    else if(VR.toque[i]){ if(dz>0.03 || !dentro) vrSoltarToque(i); else { const dr=VR.drag[2+i]; if(dr) vrArrastre(dr,q.x); } }
+   }
+  }
+  for(let i=manoIdx;i<2;i++){ VR.punta[i].visible=false; vrSoltarToque(i); }
+  VR.mano.count=nj; VR.mano.instanceMatrix.needsUpdate=true;
+  // botones que se mantienen presionados (caminar)
+  VR.hold.forEach(f=>{ if(f) f(dt); });
   // caminar con los joysticks (más rápido cuando la escena está a escala real)
-  if(XR_SES){ const cam=V3.ren.xr.getCamera(V3.cam), T=window.THREE, dir=new T.Vector3(); cam.getWorldDirection(dir); dir.y=0; dir.normalize();
-   const lado=new T.Vector3(-dir.z,0,dir.x), vel=1.8*Math.max(1,Math.pow(VR.f,0.75))*dt;
-   for(const src of XR_SES.inputSources){ const gp=src.gamepad; if(!gp||gp.axes.length<4) continue; const x=gp.axes[2], y=gp.axes[3];
-    if(Math.abs(y)>0.15) VR.dolly.position.addScaledVector(dir,-y*vel); if(Math.abs(x)>0.15) VR.dolly.position.addScaledVector(lado,x*vel); } }
+  if(XR_SES){ for(const src of XR_SES.inputSources){ const gp=src.gamepad; if(!gp||gp.axes.length<4) continue; const x=gp.axes[2], y=gp.axes[3];
+    if(Math.abs(y)>0.15||Math.abs(x)>0.15) vrMover(-y*(Math.abs(y)>0.15?1:0), x*(Math.abs(x)>0.15?1:0), dt); } }
+ }
+ function vrSoltarToque(i){ if(VR.toque[i]){ VR.toque[i]=false; VR.drag[2+i]=null; VR.hold[2+i]=null; } }
+ function vrPulsar(i,q){
+  const z=VR.zonas.find(z=>q.x>=z.x&&q.x<=z.x+z.w&&q.y>=z.y&&q.y<=z.y+z.h); if(!z) return;
+  if(z.drag){ VR.drag[i]=z; vrArrastre(z,q.x); }
+  else if(z.hold){ VR.hold[i]=z.hold; }
+  else { z.fn(); vrPintar(); }
+  // vibración corta del control, si tiene
+  try{ for(const src of XR_SES.inputSources){ const a=src.gamepad&&src.gamepad.hapticActuators&&src.gamepad.hapticActuators[0]; if(a) a.pulse(0.3,30); } }catch(e){}
  }
  function vrSel(c,abajo){
-  const i=c.userData.i; if(!abajo){ VR.drag[i]=null; return; }
-  const h=vrRayo(c); if(!h) return; const q=vrPx(h);
-  const z=VR.zonas.find(z=>q.x>=z.x&&q.x<=z.x+z.w&&q.y>=z.y&&q.y<=z.y+z.h); if(!z) return;
-  if(z.drag){ VR.drag[i]=z; vrArrastre(z,q.x); } else { z.fn(); vrPintar(); }
+  const i=c.userData.i; if(!abajo){ VR.drag[i]=null; VR.hold[i]=null; return; }
+  const h=vrRayo(c); if(!h) return; vrPulsar(i, vrPx(h));
  }
  function vrPoner(k,val){ const c=p.ctrls.find(x=>x.k===k), el=document.querySelector(`input[data-k="${k}"]`); if(!c||!el) return;
   val=Math.min(c.max,Math.max(c.min,val)); val=+((Math.round((val-c.min)/c.st)*c.st+c.min).toFixed(6)); el.value=val; if(el.oninput) el.oninput(); }
@@ -2040,8 +2084,8 @@ function practica(p){
  function vrPintar(){
   const g=VR.g, W=VR.cv.width, H=VR.cv.height; VR.zonas=[];
   const caja=(x,y,w,h,r)=>{ g.beginPath(); if(g.roundRect) g.roundRect(x,y,w,h,r); else g.rect(x,y,w,h); };
-  const boton=(x,y,w,h,t,fn,col)=>{ caja(x,y,w,h,14); g.fillStyle=col||"#1a2d52"; g.fill(); g.strokeStyle="#2a4270"; g.lineWidth=2; g.stroke();
-   g.fillStyle=col?"#0a1428":"#e8eef8"; g.font="bold 22px sans-serif"; g.textAlign="center"; g.fillText(t,x+w/2,y+h/2+8); g.textAlign="left"; VR.zonas.push({x,y,w,h,fn}); };
+  const boton=(x,y,w,h,t,fn,col,hold)=>{ caja(x,y,w,h,14); g.fillStyle=col||"#1a2d52"; g.fill(); g.strokeStyle="#2a4270"; g.lineWidth=2; g.stroke();
+   g.fillStyle=col?"#0a1428":"#e8eef8"; g.font="bold 22px sans-serif"; g.textAlign="center"; g.fillText(t,x+w/2,y+h/2+8); g.textAlign="left"; VR.zonas.push(hold?{x,y,w,h,hold}:{x,y,w,h,fn}); };
   const sinHtml=s=>String(s||"").replace(/<[^>]+>/g,"");
   const envolver=(t,x,y,maxW,lh)=>{ let linea=""; for(const pal of t.split(" ")){ const prueba=linea?linea+" "+pal:pal; if(g.measureText(prueba).width>maxW&&linea){ g.fillText(linea,x,y); y+=lh; linea=pal; } else linea=prueba; } if(linea){ g.fillText(linea,x,y); y+=lh; } return y; };
   g.clearRect(0,0,W,H); caja(2,2,W-4,H-4,28); g.fillStyle="rgba(10,20,40,.95)"; g.fill(); g.strokeStyle="#5fd4c4"; g.lineWidth=3; g.stroke();
@@ -2051,7 +2095,14 @@ function practica(p){
   [[run?"⏸ Pausa":"▶ Seguir",()=>$("#bplay").click(),run?null:"#f2c94c"],["🐢 Lenta",()=>$("#bslow").click(),slow?"#f2c94c":null],
    ["📐 Medidas",vrMedidas,S.med?"#f2c94c":null],["⤢ Escala",vrEscala,escalas().length>1?"#5fd4c4":null],["↺ Reiniciar",()=>$("#breset").click(),null],["✕ Salir",()=>{ if(XR_SES) XR_SES.end(); },"#ff7b7b"]]
    .forEach((b,i)=>boton(26+i*(bw+10),y,bw,56,b[0],b[1],b[2]));
-  y+=74;
+  y+=66;
+  // moverte sin joystick: mantén tocado (o el gatillo apretado) para caminar
+  const mw=(W-52-6*10)/7;
+  [["⬆ Avanzar",dt=>vrMover(1,0,dt)],["⬇ Atrás",dt=>vrMover(-1,0,dt)],["⬅ Izq.",dt=>vrMover(0,-1,dt)],["➡ Der.",dt=>vrMover(0,1,dt)]]
+   .forEach((b,i)=>boton(26+i*(mw+10),y,mw,52,b[0],null,null,b[1]));
+  boton(26+4*(mw+10),y,mw,52,"⟲ Girar",()=>vrGirar(45),null); boton(26+5*(mw+10),y,mw,52,"⟳ Girar",()=>vrGirar(-45),null);
+  boton(26+6*(mw+10),y,mw,52,"📍 Panel",vrPanelAqui,"#a78bfa");
+  y+=70;
   // modo guiado
   const st=GU.pasos[gi];
   caja(26,y,W-52,128,16); g.fillStyle="rgba(242,201,76,.12)"; g.fill();
