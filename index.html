@@ -5444,6 +5444,74 @@ function practica(p){
    {q:"¿Cuándo se limpian los tubos?", ops:["A mediodía con agua fría","Temprano o al atardecer, con agua y trapo suave","Nunca"], ok:1, exp:"El vidrio caliente puede estrellarse con agua fría."}]};
  VISITAS["2.1"]=[VIS21, VIS21M];
 
+ /* ======================= 📱 MIRAR MOVIENDO EL CELULAR =======================
+    Para alumnos sin visor: la escena 3D se ve completa (sin partir) y la vista gira
+    al mover el teléfono, como una ventana. Deslizar el dedo gira a los lados;
+    mantener el dedo quieto camina hacia donde miras. */
+ (()=>{
+  const bvr=$("#bvr"); if(!bvr || !p.vista3d) return;
+  const tactil = (window.matchMedia && matchMedia("(pointer:coarse)").matches) || ("ontouchstart" in window);
+  if(!tactil || typeof DeviceOrientationEvent==="undefined" || /OculusBrowser|Quest|Pacific/i.test(navigator.userAgent)) return;
+  const MW = {on:false, q:null, off:0, ultimo:0, toque:null, camina:false, aviso:null};
+  const b=document.createElement("button"); b.className="btn on3d"; b.id="bcel"; b.textContent="📱 Mirar moviendo el celular";
+  b.style.background="linear-gradient(135deg,#5fd4c4,#7aa7ff)"; bvr.after(b);
+  const T=()=>window.THREE;
+  const angPantalla=()=>((screen.orientation&&screen.orientation.angle)||window.orientation||0)*Math.PI/180;
+  function qDispositivo(e){ const t=T(), d=Math.PI/180;
+   const eu=new t.Euler((e.beta||0)*d,(e.alpha||0)*d,-(e.gamma||0)*d,"YXZ"), q=new t.Quaternion().setFromEuler(eu);
+   q.multiply(new t.Quaternion(-Math.sqrt(0.5),0,0,Math.sqrt(0.5)));
+   q.multiply(new t.Quaternion().setFromAxisAngle(new t.Vector3(0,0,1),-angPantalla())); return q; }
+  const yaw=q=>{ const v=new (T().Vector3)(0,0,-1).applyQuaternion(q); return Math.atan2(-v.x,-v.z); };
+  function alGirar(e){ if(e.alpha==null && e.beta==null) return; MW.ultimo=performance.now();
+   const q=qDispositivo(e); if(!MW.q){ MW.off=yaw(V3.cam.quaternion)-yaw(q); } MW.q=q; }
+  function aviso(txt){ if(!MW.aviso){ MW.aviso=document.createElement("div");
+    MW.aviso.style.cssText="position:absolute;left:50%;top:10px;transform:translateX(-50%);background:rgba(10,20,40,.85);color:#fff;padding:6px 12px;border-radius:10px;font-size:13px;z-index:5;pointer-events:none;text-align:center;max-width:90%";
+    const box=$("#v3d"); if(box){ if(getComputedStyle(box).position==="static") box.style.position="relative"; box.appendChild(MW.aviso); } }
+   MW.aviso.textContent=txt; MW.aviso.style.display=txt?"block":"none"; }
+  // toques: deslizar = girar a los lados; dedo quieto 0.4 s = caminar
+  function tIni(e){ if(!MW.on) return; const t0=e.touches[0]; MW.toque={x:t0.clientX,y:t0.clientY,t:performance.now(),movio:false}; }
+  function tMov(e){ if(!MW.on || !MW.toque) return; const t0=e.touches[0], dx=t0.clientX-MW.toque.x;
+   if(Math.abs(dx)>6 || Math.abs(t0.clientY-MW.toque.y)>6) MW.toque.movio=true;
+   if(MW.toque.movio){ MW.off+=dx*0.006; MW.toque.x=t0.clientX; MW.toque.y=t0.clientY; } e.preventDefault(); }
+  function tFin(){ MW.toque=null; MW.camina=false; }
+  function actualizar(){
+   if(typeof SL!=="undefined" && SL.seguir) return;          // «Ver como…» manda
+   const t=T(), cam=V3.cam;
+   if(MW.q){ const qy=new t.Quaternion().setFromAxisAngle(new t.Vector3(0,1,0),MW.off); cam.quaternion.copy(qy.multiply(MW.q)); }
+   const ahora=performance.now();
+   if(MW.toque && !MW.toque.movio && ahora-MW.toque.t>400) MW.camina=true;
+   if(MW.camina){ const dt=Math.min(0.05,(ahora-(MW.tc||ahora))/1000), v=new t.Vector3(0,0,-1).applyQuaternion(cam.quaternion); v.y=0;
+    if(v.lengthSq()>1e-4){ v.normalize(); cam.position.addScaledVector(v,1.2*dt); } }
+   MW.tc=ahora;
+   if(MW.on && ahora-MW.ultimo>2500 && !MW.q) { aviso("⚠ Tu celular no manda el sensor de movimiento. Usa el dedo para girar."); }
+  }
+  function prender(){
+   if(!V3){ if($("#b3d")) $("#b3d").click(); b.textContent="⏳ Cargando 3D… toca otra vez"; return; }
+   if(!V3.on && $("#b3d")) $("#b3d").click();
+   const seguir=()=>{ MW.on=true; MW.q=null; MW.ultimo=performance.now(); V3.ctl.enabled=false;
+    if(!MW.upd0){ MW.upd0=V3.ctl.update.bind(V3.ctl); V3.ctl.update=()=>{ if(MW.on) actualizar(); else MW.upd0(); }; }
+    window.addEventListener("deviceorientation",alGirar);
+    const el=V3.ren.domElement; el.addEventListener("touchstart",tIni,{passive:true}); el.addEventListener("touchmove",tMov,{passive:false}); el.addEventListener("touchend",tFin); el.addEventListener("touchcancel",tFin);
+    const box=document.querySelector(".simbox"); try{ const r=(box.requestFullscreen||box.webkitRequestFullscreen).call(box); if(r&&r.catch) r.catch(()=>{}); }catch(e){}
+    b.textContent="✖ Dejar de mirar con el celular"; const tip=document.querySelector("#v3d .v3dtip"); if(tip) tip.style.display="none"; aviso("Mueve el celular para mirar · desliza para girar · deja el dedo quieto para caminar");
+    setTimeout(()=>{ if(MW.on && MW.q) aviso(""); },5000); };
+   if(typeof DeviceOrientationEvent.requestPermission==="function"){   // iPhone pide permiso
+    DeviceOrientationEvent.requestPermission().then(r=>{ if(r==="granted") seguir(); else { b.textContent="⚠ Sin permiso del sensor"; } }).catch(()=>seguir()); }
+   else seguir();
+  }
+  function apagar(){ MW.on=false; MW.camina=false; MW.toque=null; window.removeEventListener("deviceorientation",alGirar);
+   if(V3){ const t=T(), cam=V3.cam, v=new t.Vector3(0,0,-1).applyQuaternion(cam.quaternion);
+    V3.ctl.target.copy(cam.position).addScaledVector(v,3); V3.ctl.enabled=true; }
+   aviso(""); b.textContent="📱 Mirar moviendo el celular"; const tip=document.querySelector("#v3d .v3dtip"); if(tip) tip.style.display="";
+   if(document.fullscreenElement) try{ const r=document.exitFullscreen(); if(r&&r.catch) r.catch(()=>{}); }catch(e){} }
+  document.addEventListener("fullscreenchange",()=>{ const v=$("#v3d"); if(!v) return;
+   if(MW.on && document.fullscreenElement){ MW.alto=v.style.height; v.style.height="calc(100vh - 44px)"; }
+   else if(MW.alto!==undefined){ v.style.height=MW.alto; MW.alto=undefined; } });
+  b.onclick=()=>{ if(MW.on) apagar(); else prender(); };
+  bvr.addEventListener("click",()=>{ if(MW.on) apagar(); },true);
+  window.__MW=MW;
+ })();
+
  function loop(t){ let dt=Math.max(0,Math.min(0.05,(t-last)/1000)); last=t; if(slow) dt*=0.25; if(run && !EN_XR) p.step(S,dt,V);
   fondoSim(ctx,Wc,Hc); p.draw(ctx,S,V,Wc,Hc);   /* el dibujo 2D también calcula valores que usan los medidores */
   if(V3 && V3.on && !EN_XR){ try{ p.vista3d.actualizar(V3.obj, S, V, window.THREE); }catch(e){ console.error(e); } if(!(typeof SL!=="undefined" && SL.seguir)) V3.ctl.update(); V3.ren.render(V3.esc, V3.cam); }
